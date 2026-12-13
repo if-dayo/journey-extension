@@ -1,0 +1,505 @@
+
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+<style>
+  :root {
+    --text: #222;
+    --muted: #888;
+    --accent: #7c5cff;
+  }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    color: var(--text);
+    font: 13px -apple-system, BlinkMacSystemFont,
+      'Apple SD Gothic Neo', sans-serif;
+  }
+
+  .wrap {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+  }
+
+  .title {
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  .big {
+    font-size: 46px;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    color: var(--accent);
+    line-height: 1;
+  }
+
+  .date {
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+
+  .anniv {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 2px;
+  }
+
+  .bar {
+    width: 70%;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    overflow: hidden;
+    margin-top: 6px;
+  }
+
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    border-radius: 2px;
+    transition: width .6s cubic-bezier(.32,.72,0,1);
+  }
+
+  .error {
+    color: var(--muted);
+    font-size: 10px;
+    max-width: 90%;
+    overflow-wrap: anywhere;
+  }
+</style>
+</head>
+
+<body>
+
+<div class="wrap">
+  <div class="title" id="t">StelLive</div>
+  <div class="big" id="d">불러오는 중...</div>
+  <div class="date" id="dt"></div>
+  <div class="anniv" id="anniv"></div>
+
+  <div class="bar">
+    <i id="p" style="width:0"></i>
+  </div>
+
+  <div class="error" id="error"></div>
+</div>
+
+<script>
+  // ========================================
+  // 설정
+  // ========================================
+
+  const DATA_URL =
+    'https://raw.githubusercontent.com/if-dayo/journey-extension/refs/heads/main/stella-dday/stella.json'
+
+  const CACHE_KEY = 'h2h-data'
+
+  let data = null
+  let requestId = 0
+  let waiting = {}
+  let refreshTimer = null
+
+
+  // ========================================
+  // Journey 외부 데이터 요청 API
+  // ========================================
+
+  function fetchText(url) {
+    return new Promise((resolve, reject) => {
+      const id = ++requestId
+
+      const timeout = setTimeout(() => {
+        if (!waiting[id]) return
+
+        delete waiting[id]
+        reject(new Error('요청 시간이 초과되었습니다.'))
+      }, 20000)
+
+      waiting[id] = {
+        resolve: (body) => {
+          clearTimeout(timeout)
+          resolve(body)
+        },
+        reject: (error) => {
+          clearTimeout(timeout)
+          reject(error)
+        }
+      }
+
+      parent.postMessage({
+        journey: 'fetch-url',
+        id,
+        url
+      }, '*')
+    })
+  }
+
+
+  // ========================================
+  // 날짜 계산
+  // ========================================
+
+  function getToday() {
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    return today
+  }
+
+
+  function getDateDiff(target, today) {
+    return Math.round(
+      (target - today) / 86400000
+    )
+  }
+
+
+  // 다음 생일
+  
+function getNextBirthday(birthday, today) {
+  const parts = birthday.split('-').map(Number)
+
+  let month
+  let day
+
+  if (parts.length === 3) {
+    // YYYY-MM-DD
+    [, month, day] = parts
+  } else if (parts.length === 2) {
+    // MM-DD
+    [month, day] = parts
+  } else {
+    throw new Error('잘못된 생일 형식: ' + birthday)
+  }
+
+  let year = today.getFullYear()
+
+  let target = new Date(year, month - 1, day)
+  target.setHours(0, 0, 0, 0)
+
+  // 존재하지 않는 날짜 검사
+  if (
+    target.getMonth() !== month - 1 ||
+    target.getDate() !== day
+  ) {
+    throw new Error('존재하지 않는 생일: ' + birthday)
+  }
+
+  if (target < today) {
+    year++
+    target = new Date(year, month - 1, day)
+    target.setHours(0, 0, 0, 0)
+  }
+
+  return {
+    date: target,
+    days: getDateDiff(target, today)
+  }
+}
+
+
+
+  // 다음 데뷔 기념일
+  function getNextAnniversary(debutDate, today) {
+    const [startYear, month, day] = debutDate
+      .split('-')
+      .map(Number)
+
+    let year = today.getFullYear()
+
+    let target = new Date(year, month - 1, day)
+    target.setHours(0, 0, 0, 0)
+
+    if (target < today) {
+      year++
+      target = new Date(year, month - 1, day)
+      target.setHours(0, 0, 0, 0)
+    }
+
+    return {
+      date: target,
+      days: getDateDiff(target, today),
+      anniversary: year - startYear
+    }
+  }
+
+
+  // D-Day 표시
+  function formatDays(days) {
+    if (days === 0) return 'D-DAY'
+
+    return days > 0
+      ? 'D-' + days
+      : 'D+' + Math.abs(days)
+  }
+
+
+  // 날짜 표시
+  function formatDate(date) {
+  return date.toLocaleDateString('ko-KR', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  })
+}
+
+
+  // ========================================
+  // 데이터 검증
+  // ========================================
+
+  
+function validateData(result) {
+  if (
+    !result ||
+    !Array.isArray(result.members) ||
+    !result.debutDate
+  ) {
+    throw new Error('JSON 데이터 구조가 올바르지 않습니다.')
+  }
+
+  if (result.members.length === 0) {
+    throw new Error('멤버 정보가 없습니다.')
+  }
+
+  for (const member of result.members) {
+    if (
+      !member.name ||
+      !member.birthday ||
+      !(
+        /^\d{4}-\d{2}-\d{2}$/.test(member.birthday) ||
+        /^\d{2}-\d{2}$/.test(member.birthday)
+      )
+    ) {
+      throw new Error('멤버 생일 정보가 올바르지 않습니다.')
+    }
+
+    // 실제 날짜인지 확인
+    getNextBirthday(member.birthday, getToday())
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(result.debutDate)) {
+    throw new Error('데뷔 날짜가 올바르지 않습니다.')
+  }
+
+  return result
+}
+
+
+
+  // ========================================
+  // 데이터 불러오기
+  // ========================================
+
+  async function loadData() {
+    const title = document.getElementById('t')
+    const display = document.getElementById('d')
+    const date = document.getElementById('dt')
+    const errorText = document.getElementById('error')
+
+    title.textContent = 'StelLive'
+
+    if (!data) {
+      display.textContent = '불러오는 중...'
+    }
+
+    errorText.textContent = ''
+
+    try {
+      // Journey 브라우저를 통해 요청
+      const text = await fetchText(DATA_URL)
+
+      const result = validateData(
+        JSON.parse(text)
+      )
+
+      data = result
+
+      // Journey에 데이터 캐시 저장 요청
+      parent.postMessage({
+        journey: 'save',
+        data: result
+      }, '*')
+
+      render()
+
+    } catch (error) {
+      console.error('H2H 데이터 요청 실패:', error)
+
+      // 이미 저장된 데이터가 있다면 유지
+      if (data) {
+        render()
+        errorText.textContent = '최신 데이터 갱신 실패'
+        return
+      }
+
+      title.textContent = 'StelLive'
+      display.textContent = '연결 실패'
+      date.textContent = error.message
+      document.getElementById('anniv').textContent = ''
+      document.getElementById('p').style.width = '0%'
+      errorText.textContent = 'Journey 데이터 연결을 확인해 주세요.'
+    }
+  }
+
+
+  // ========================================
+  // 위젯 렌더링
+  // ========================================
+
+  
+
+function render() {
+  const title = document.getElementById('t')
+  const display = document.getElementById('d')
+  const date = document.getElementById('dt')
+  const anniv = document.getElementById('anniv')
+  const progress = document.getElementById('p')
+
+  if (!data) return
+
+  const today = getToday()
+
+  // 모든 일정을 하나의 목록으로 구성
+  const events = data.members.map(member => ({
+    name: member.name,
+    type: '생일',
+    ...getNextBirthday(member.birthday, today)
+  }))
+
+  // 데뷔 기념일도 일정에 추가
+  const debut = getNextAnniversary(
+    data.debutDate,
+    today
+  )
+
+  events.push({
+    name: 'StelLive',
+    type: '데뷔 기념일',
+    ...debut
+  })
+
+  // 가장 가까운 일정 찾기
+  events.sort((a, b) => a.days - b.days)
+
+  const next = events[0]
+
+  // 메인 표시
+  title.textContent = next.name + ' · ' + next.type
+
+  display.textContent = formatDays(next.days)
+
+  date.textContent = formatDate(next.date)
+
+  // 두 번째로 가까운 일정
+  anniv.textContent = ''
+
+  // 진행률 표시
+  const previous = new Date(
+    next.date.getFullYear() - 1,
+    next.date.getMonth(),
+    next.date.getDate()
+  )
+
+  previous.setHours(0, 0, 0, 0)
+
+  const total =
+    (next.date - previous) / 86400000
+
+  const elapsed =
+    (today - previous) / 86400000
+
+  const percentage = Math.max(
+    0,
+    Math.min(100, elapsed / total * 100)
+  )
+
+  progress.style.width = percentage + '%'
+
+  document.getElementById('error').textContent = ''
+}
+
+  // ========================================
+  // Journey 메시지 처리
+  // ========================================
+
+  addEventListener('message', (event) => {
+    const message = event.data || {}
+
+    // 외부 요청 응답
+    if (message.journey === 'fetch-result') {
+      const request = waiting[message.id]
+
+      if (!request) return
+
+      delete waiting[message.id]
+
+      if (message.error) {
+        request.reject(new Error(message.error))
+      } else {
+        request.resolve(message.body)
+      }
+
+      return
+    }
+
+    // Journey 초기화
+    if (message.journey !== 'init') return
+
+    // 테마 적용
+    const root = document.documentElement.style
+
+    for (const [key, value] of Object.entries(
+      message.theme || {}
+    )) {
+      root.setProperty('--' + key, value)
+    }
+
+    // Journey가 저장해 둔 데이터 불러오기
+    if (!data && message.data) {
+      try {
+        data = validateData(message.data)
+        render()
+      } catch (error) {
+        console.warn('저장된 데이터가 올바르지 않습니다.', error)
+      }
+    }
+
+    // 최신 데이터 요청
+    loadData()
+  })
+
+
+  // ========================================
+  // 실행
+  // ========================================
+
+  parent.postMessage({
+    journey: 'ready'
+  }, '*')
+
+
+  // 한 시간마다 화면 갱신
+  setInterval(render, 60 * 60 * 1000)
+
+  // 6시간마다 데이터 갱신
+  refreshTimer = setInterval(
+    loadData,
+    6 * 60 * 60 * 1000
+  )
+
+</script>
+
+</body>
+</html>

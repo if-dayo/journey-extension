@@ -1,0 +1,10 @@
+{
+  "id": "stella-dday",
+  "name": "스텔라이브 D-DAY",
+  "description": "스텔라이브 데뷔일과 멤버들의 생일까지 남은 날을 확인할 수 있는 비공식 위젯입니다.",
+  "version": "1.0.0",
+  "icon": "lucide:calendar-heart",
+  "entry": "index.html",
+  "network": ["https://raw.githubusercontent.com"],
+  "size": { "cols": 4, "rows": 3 }
+}
